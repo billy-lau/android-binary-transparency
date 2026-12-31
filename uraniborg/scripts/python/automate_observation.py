@@ -20,6 +20,8 @@ This is a script that automates the installation and launching of Hubble. It
 also detects execution state and result and automates the 'downloading' of
 Hubble data back to host.
 """
+from __future__ import annotations
+
 import argparse
 import contextlib
 import dataclasses
@@ -260,6 +262,7 @@ REASON_LAUNCH_FAILED = "launch_failed"
 REASON_NO_RESULTS = "no_results"
 REASON_EXTRACT_FAILED = "extract_failed"
 REASON_INCLUSION_PROOF_CHECK_INCOMPLETE = "inclusion_proof_check_incomplete"
+REASON_PINNED_ROOT_MISMATCH = "pinned_root_mismatch"
 REASON_STDIN_CLOSED = "stdin_closed"
 # Both run_finished.error and device_finished.error:
 REASON_UNEXPECTED_ERROR = "unexpected_error"
@@ -564,8 +567,8 @@ def supported_platform(logger: logging.Logger) -> bool:
     logger.error("Sorry, your OS is currently unsupported for this script.")
     return False
 
-  if not (sys.version_info.major == 3 and sys.version_info.minor >= 5):
-    logger.error("This script requires Python 3.5 or higher!")
+  if not (sys.version_info.major == 3 and sys.version_info.minor >= 9):
+    logger.error("This script requires Python 3.9 or higher!")
     logger.error("You are using Python {}.{}.".format(sys.version_info.major,
                                                       sys.version_info.minor))
     return False
@@ -771,14 +774,13 @@ def adb_push_hubble(adb_wrapper: syscall_wrapper.AdbWrapper,
       "/sdcard/Download/"
   ]
 
-  try_another = False
   for location in target_locations:
     if not adb_wrapper.push(hubble_abs_path, location):
       continue
-    line = adb_wrapper.get_result()
-    if line:
-      if "error" in line or "fail" in line:
-        try_another = True
+    output = adb_wrapper.get_result() or []
+    try_another = any(
+        "error" in line.lower() or "fail" in line.lower() for line in output
+    )
     if not try_another:
       break
 
@@ -832,11 +834,15 @@ def remove_previous_installation(adb_wrapper):
 
 
 def launch_hubble(adb_wrapper):
-  return adb_wrapper.am_start(action_name=None,
+  if not adb_wrapper.am_start(action_name=None,
                               extra_string=None,
                               package_name=HUBBLE_PACKAGE_NAME,
                               component_name="{0}.MainActivity".format(
-                                  HUBBLE_PACKAGE_NAME))
+                                  HUBBLE_PACKAGE_NAME)):
+    if not getattr(adb_wrapper, "error_message", None):
+      adb_wrapper.error_message = "adb am start failed"
+    return False
+  return True
 
 
 def terminate_logcat(buffer, logger):
@@ -1300,7 +1306,7 @@ def ensure_android_sdk(hubble_project_dir: str, logger: logging.Logger) -> bool:
     with open(local_props_path, "r") as f:
       for line in f:
         if line.startswith("sdk.dir="):
-          sdk_dir = line.split("=")[1].strip()
+          sdk_dir = line.split("=", 1)[1].strip()
           logger.debug("Found sdk.dir in local.properties: %s", sdk_dir)
           if os.path.exists(sdk_dir):
             return True
@@ -1564,23 +1570,33 @@ def _observe_device(target_device, args: argparse.Namespace,
       if not state.prefetched:
         s.fail("Pre-fetching failed; falling back to on-demand fetching.")
   with events.step("inclusion_proof_check", serial) as s:
-    if not inclusion_proof_check.perform_inclusion_proof_check(
-        args.verifier_path,
-        packages_txt_path,
-        logger,
-        cache_dir=args.cache_dir,
-        concurrency=args.cache_prefetch_concurrency,
-        timeout=args.cache_prefetch_timeout,
-        prefetch=False,
-        preinstalled_only=args.check_preinstalled_only,
-        progress=events.progress_reporter("inclusion_proof_check", serial)):
+    try:
+      ok = inclusion_proof_check.perform_inclusion_proof_check(
+          args.verifier_path,
+          packages_txt_path,
+          logger,
+          cache_dir=args.cache_dir,
+          concurrency=args.cache_prefetch_concurrency,
+          timeout=args.cache_prefetch_timeout,
+          prefetch=False,
+          preinstalled_only=args.check_preinstalled_only,
+          progress=events.progress_reporter("inclusion_proof_check", serial),
+          raise_on_pin_mismatch=True)
+    except inclusion_proof_check.PinnedRootMismatchError as e:
       progress.check_incomplete = True
-      # False means the check could not complete (bad input or unwritable
-      # output), not that some splits are absent from the log; per-split
-      # results are in the *_signal.txt output.
-      progress.error = _error(REASON_INCLUSION_PROOF_CHECK_INCOMPLETE,
-                              s.fail("Inclusion proof check could not "
-                                     "complete."))
+      progress.error = _error(
+          REASON_PINNED_ROOT_MISMATCH,
+          s.fail("Archived log checkpoint does not match pinned root: {}"
+                 .format(e)))
+    else:
+      if not ok:
+        progress.check_incomplete = True
+        # False means the check could not complete (bad input, unwritable
+        # output, or unchecked splits), not that some splits are cleanly absent
+        # from the log; per-split results are in the *_signal.txt output.
+        progress.error = _error(REASON_INCLUSION_PROOF_CHECK_INCOMPLETE,
+                                s.fail("Inclusion proof check could not "
+                                       "complete."))
 
 
 def print_summary(serials, outcomes: dict, missing_serials,
@@ -1623,10 +1639,18 @@ def print_summary(serials, outcomes: dict, missing_serials,
           "processing (exiting 1).",
           device)
     elif status == STATUS_PARTIAL_CHECK_INCOMPLETE:
-      logger.warning(
-          "PARTIAL SUCCESS: Hubble data collection succeeded on connected "
-          "device %s, but inclusion proof verification failed (exiting 1).",
-          device)
+      if (outcome.error and
+          outcome.error.get("reason") == REASON_PINNED_ROOT_MISMATCH):
+        logger.error(
+            "CHECK FAILED: Hubble data collection succeeded on connected "
+            "device %s, but an archived transparency log checkpoint did not "
+            "match its pinned root (exiting 1).",
+            device)
+      else:
+        logger.warning(
+            "PARTIAL SUCCESS: Hubble data collection succeeded on connected "
+            "device %s, but inclusion proof verification failed (exiting 1).",
+            device)
     else:
       logger.info("SUCCESS! Hubble was successfully deployed and executed on "
                   "connected device %s.", device)

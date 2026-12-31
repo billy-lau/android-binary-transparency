@@ -20,10 +20,12 @@ import argparse
 import contextlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import sys
 import tarfile
+import types
 from unittest import mock
 import zlib
 import pytest
@@ -33,6 +35,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 import automate_observation
 import inclusion_proof_check
+import syscall_wrapper
 
 
 def _make_mock_device(serial: str):
@@ -77,8 +80,46 @@ def test_parse_arguments_defaults_and_validation(
       "argv",
       ["automate_observation.py", "--perform_inclusion_proof_check"],
   )
-  with pytest.raises(SystemExit):
+  with pytest.raises(SystemExit) as excinfo:
     automate_observation.parse_arguments()
+  assert excinfo.value.code == 2
+
+
+def test_parse_arguments_no_args_defaults(monkeypatch: pytest.MonkeyPatch):
+  """Verifies default values when no CLI arguments are provided."""
+  monkeypatch.setattr(sys, "argv", ["automate_observation.py"])
+  args = automate_observation.parse_arguments()
+  assert args.hubble is None
+  assert args.output == os.path.join(os.getcwd(), "results")
+  assert args.debug is None
+  assert args.pull_all_apks is None
+  assert args.perform_inclusion_proof_check is False
+  assert args.verifier_path is None
+
+
+def test_parse_arguments_hubble(monkeypatch: pytest.MonkeyPatch):
+  """Verifies parsing of the -H / --hubble argument."""
+  monkeypatch.setattr(
+      sys, "argv", ["automate_observation.py", "-H", "/path/to/hubble.apk"]
+  )
+  args = automate_observation.parse_arguments()
+  assert args.hubble == "/path/to/hubble.apk"
+
+
+def test_parse_arguments_output(monkeypatch: pytest.MonkeyPatch):
+  """Verifies parsing of the -o / --output argument."""
+  monkeypatch.setattr(
+      sys, "argv", ["automate_observation.py", "-o", "/custom/results"]
+  )
+  args = automate_observation.parse_arguments()
+  assert args.output == "/custom/results"
+
+
+def test_parse_arguments_debug(monkeypatch: pytest.MonkeyPatch):
+  """Verifies parsing of the -D / --debug argument."""
+  monkeypatch.setattr(sys, "argv", ["automate_observation.py", "-D"])
+  args = automate_observation.parse_arguments()
+  assert args.debug == 1
 
 
 @mock.patch("automate_observation.os.path.isfile", return_value=True)
@@ -2121,6 +2162,45 @@ def test_print_summary_logs_each_outcome_in_order():
   assert "inclusion proof" in manager.mock_calls[6][1][0]
 
 
+def test_print_summary_logs_check_failed_for_pinned_root_mismatch():
+  DeviceResult = automate_observation.DeviceResult
+  outcomes = {
+      "PIN": DeviceResult(
+          "partial_check_incomplete",
+          "/r/PIN",
+          error={"reason": automate_observation.REASON_PINNED_ROOT_MISMATCH,
+                 "message": "pinned checkpoint root mismatch"}),
+  }
+  logger = mock.Mock()
+  summary = automate_observation.print_summary(["PIN"], outcomes, [], logger)
+  assert summary == {
+      "PIN": {"status": "partial_check_incomplete", "results_dir": "/r/PIN"},
+  }
+  logger.warning.assert_not_called()
+  logger.error.assert_called_once()
+  assert logger.error.call_args.args[0].startswith("CHECK FAILED:")
+  assert "pinned root" in logger.error.call_args.args[0]
+
+
+def test_process_device_pinned_root_mismatch_reason(
+    serial_main_mocks, monkeypatch,
+):
+  with mock.patch("automate_observation.os.path.isfile", return_value=True), \
+       mock.patch("inclusion_proof_check.prefetch_log_entries",
+                  return_value=True), \
+       mock.patch(
+           "inclusion_proof_check.perform_inclusion_proof_check",
+           side_effect=inclusion_proof_check.PinnedRootMismatchError(
+               "pinned checkpoint root mismatch for google_1p_apk (2026/01)")) as mock_check:
+    result = _process(monkeypatch, _make_mock_device("DEV1"),
+                      "--perform_inclusion_proof_check", "--verifier_path=/v")
+  assert mock_check.call_args.kwargs["raise_on_pin_mismatch"] is True
+  assert result.status == "partial_check_incomplete"
+  assert result.results_dir == "/tmp/out/DEV1"
+  assert result.error["reason"] == "pinned_root_mismatch"
+  assert "pinned checkpoint root mismatch" in result.error["message"]
+
+
 def test_main_duplicate_serial_failure_is_not_hidden_by_later_success(
     serial_main_mocks, monkeypatch: pytest.MonkeyPatch,
 ):
@@ -2136,6 +2216,676 @@ def test_main_duplicate_serial_failure_is_not_hidden_by_later_success(
 
   assert exc_info.value.code == 1
   assert m["processed"] == ["DUP", "DUP"]
+
+
+def _make_popen_mock(
+    returncode: int = 0,
+    stdout: bytes = b"",
+    stderr: bytes = b"",
+) -> mock.Mock:
+  """Creates a context-manager subprocess.Popen mock for SyscallWrapper."""
+  proc = mock.MagicMock()
+  proc.__enter__.return_value = proc
+  proc.__exit__.return_value = False
+  proc.returncode = returncode
+  proc.communicate.return_value = (stdout, stderr)
+  return proc
+
+
+def test_adb_push_hubble_stops_on_first_success():
+  """Stops pushing once the first target location succeeds cleanly."""
+  mock_adb = mock.Mock()
+  mock_adb.push.return_value = True
+  mock_adb.get_result.return_value = ["1 file pushed."]
+
+  automate_observation.adb_push_hubble(mock_adb, "hubble.apk")
+
+  mock_adb.push.assert_called_once_with(
+      os.path.abspath("hubble.apk"), "/storage/sdcard0/Download/"
+  )
+
+
+def test_adb_push_hubble_falls_back_when_first_push_fails():
+  """Tries /sdcard/Download/ when the first adb.push() call returns False."""
+  mock_adb = mock.Mock()
+  mock_adb.push.side_effect = [False, True]
+  mock_adb.get_result.return_value = ["1 file pushed."]
+
+  automate_observation.adb_push_hubble(mock_adb, "hubble.apk")
+
+  expected_apk = os.path.abspath("hubble.apk")
+  assert mock_adb.push.call_args_list == [
+      mock.call(expected_apk, "/storage/sdcard0/Download/"),
+      mock.call(expected_apk, "/sdcard/Download/"),
+  ]
+
+
+@pytest.mark.parametrize(
+    "first_output",
+    [
+        ["adb: error: failed to copy"],
+        ["ERROR: permission denied"],
+        ["Transfer Failed"],
+    ],
+)
+def test_adb_push_hubble_falls_back_on_error_or_fail_substring(
+    first_output: list[str],
+):
+  """Falls back when output contains case-insensitive error or fail."""
+  mock_adb = mock.Mock()
+  mock_adb.push.return_value = True
+  mock_adb.get_result.side_effect = [first_output, ["1 file pushed."]]
+
+  automate_observation.adb_push_hubble(mock_adb, "hubble.apk")
+
+  expected_apk = os.path.abspath("hubble.apk")
+  assert mock_adb.push.call_args_list == [
+      mock.call(expected_apk, "/storage/sdcard0/Download/"),
+      mock.call(expected_apk, "/sdcard/Download/"),
+  ]
+
+
+@pytest.mark.parametrize("am_result", [True, False])
+def test_launch_hubble_calls_am_start(am_result: bool):
+  """Forwards Hubble's package and MainActivity to AdbWrapper.am_start()."""
+  mock_adb = mock.Mock()
+  mock_adb.am_start.return_value = am_result
+
+  assert automate_observation.launch_hubble(mock_adb) is am_result
+  mock_adb.am_start.assert_called_once_with(
+      action_name=None,
+      extra_string=None,
+      package_name="com.uraniborg.hubble",
+      component_name="com.uraniborg.hubble.MainActivity",
+  )
+
+
+def test_install_and_launch_hubble_with_real_adb_wrapper_success(
+    tmp_path: Path,
+):
+  """Exercises install_hubble() and launch_hubble() with a real AdbWrapper."""
+  apk_file = tmp_path / "hubble.apk"
+  apk_file.write_text("dummy apk")
+  logger = mock.Mock()
+  adb = syscall_wrapper.AdbWrapper("SER123", logger)
+  args = argparse.Namespace(hubble=str(apk_file))
+
+  def make_ok_proc(*_args, **_kwargs):
+    return _make_popen_mock(returncode=0, stdout=b"Success\n")
+
+  with mock.patch(
+      "syscall_wrapper.subprocess.Popen", side_effect=make_ok_proc
+  ) as popen:
+    assert automate_observation.install_hubble(adb, args, logger) is True
+    assert automate_observation.launch_hubble(adb) is True
+
+  assert popen.call_args_list[0].args[0] == [
+      "adb", "-s", "SER123", "install", str(apk_file)
+  ]
+  assert popen.call_args_list[1].args[0] == [
+      "adb",
+      "-s",
+      "SER123",
+      "shell",
+      "am",
+      "start",
+      "-n",
+      "com.uraniborg.hubble/com.uraniborg.hubble.MainActivity",
+  ]
+
+
+@pytest.mark.parametrize(
+    "stderr,expected_message",
+    [
+        (b"adb: error: device offline\n", "adb: error: device offline"),
+        (b"", "adb install failed"),
+    ],
+)
+def test_install_hubble_real_adb_wrapper_error_message(
+    tmp_path: Path, stderr: bytes, expected_message: str
+):
+  """Preserves adb stderr on install failure and falls back when empty."""
+  apk_file = tmp_path / "hubble.apk"
+  apk_file.write_text("dummy apk")
+  logger = mock.Mock()
+  adb = syscall_wrapper.AdbWrapper("SER123", logger)
+  args = argparse.Namespace(hubble=str(apk_file))
+
+  with mock.patch(
+      "syscall_wrapper.subprocess.Popen",
+      return_value=_make_popen_mock(returncode=1, stderr=stderr),
+  ):
+    assert automate_observation.install_hubble(adb, args, logger) is False
+
+  assert adb.error_message == expected_message
+
+
+@pytest.mark.parametrize(
+    "returncode,stderr,expected_detail",
+    [
+        # `am start` exits 0 when the activity is missing and prints to stderr.
+        (
+            0,
+            b"Error type 3\nError: Activity class does not exist.\n",
+            "Error type 3\nError: Activity class does not exist.",
+        ),
+        (1, b"adb: error: device offline\n", "adb: error: device offline"),
+        (1, b"", "adb am start failed"),
+    ],
+)
+def test_process_device_launch_failure_with_real_adb_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+    returncode: int,
+    stderr: bytes,
+    expected_detail: str,
+):
+  """Reports launch_failed (not AttributeError) using a real AdbWrapper."""
+  _set_argv(monkeypatch)
+  args = automate_observation.parse_arguments()
+  device = _make_mock_device("SER123")
+
+  with mock.patch(
+      "automate_observation.is_hubble_installed", return_value=False
+  ), mock.patch(
+      "automate_observation.is_xiaomi_phone", return_value=False
+  ), mock.patch(
+      "automate_observation.install_hubble", return_value=True
+  ), mock.patch("automate_observation.clear_logcat"), mock.patch(
+      "syscall_wrapper.subprocess.Popen",
+      return_value=_make_popen_mock(returncode=returncode, stderr=stderr),
+  ):
+    result = automate_observation.process_device(
+        device,
+        args,
+        mock.Mock(),
+        automate_observation.EventEmitter(),
+        automate_observation.RunState(),
+    )
+
+  assert result.status == automate_observation.STATUS_FAILED
+  assert result.error == {
+      "reason": automate_observation.REASON_LAUNCH_FAILED,
+      "message": f"Failed to launch Hubble: {expected_detail}",
+  }
+
+
+def test_terminate_logcat_and_wait_for_results():
+  """Matches Hubble's completion log line and forwards patterns to logcat_find."""
+  logger = mock.Mock()
+  assert automate_observation.terminate_logcat("unrelated line", logger) is None
+  assert (
+      automate_observation.terminate_logcat(
+          "HUBBLE: Results are available at: /sdcard/hubble/out", logger
+      )
+      == "/sdcard/hubble/out"
+  )
+
+  mock_adb = mock.Mock()
+  mock_adb.logcat_find.return_value = "/sdcard/hubble/out"
+  assert automate_observation.wait_for_results(mock_adb, logger) == (
+      "/sdcard/hubble/out"
+  )
+  mock_adb.logcat_find.assert_called_once_with(
+      ["HUBBLE:W", "*:S"], automate_observation.terminate_logcat
+  )
+
+
+def test_verify_hubble_resolves_symlink_and_checks_extension(tmp_path: Path):
+  """Resolves symlinks and accepts only paths ending with .apk."""
+  logger = mock.Mock()
+  apk_file = tmp_path / "app-debug.apk"
+  apk_file.write_text("apk")
+  link_path = tmp_path / "latest"
+  link_path.symlink_to(apk_file)
+
+  args = argparse.Namespace(hubble=str(link_path))
+  assert automate_observation.verify_hubble(args, logger) is True
+  assert args.hubble == os.path.realpath(str(apk_file))
+
+  bad_file = tmp_path / "not_an_apk.zip"
+  bad_file.write_text("zip")
+  bad_args = argparse.Namespace(hubble=str(bad_file))
+  assert automate_observation.verify_hubble(bad_args, logger) is False
+
+
+@pytest.mark.parametrize(
+    "platform_name,major,minor,expected",
+    [
+        ("linux", 3, 9, True),
+        ("darwin", 3, 12, True),
+        ("win32", 3, 12, False),
+        ("linux", 3, 8, False),
+    ],
+)
+def test_supported_platform(
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    major: int,
+    minor: int,
+    expected: bool,
+):
+  """Allows Linux and macOS on Python 3.9+ and rejects older or other OSes."""
+  monkeypatch.setattr(sys, "platform", platform_name)
+  monkeypatch.setattr(
+      sys, "version_info", types.SimpleNamespace(major=major, minor=minor)
+  )
+  assert automate_observation.supported_platform(mock.Mock()) is expected
+
+
+@pytest.mark.parametrize("return_code,expected", [(0, True), (1, False)])
+def test_adb_installed(return_code: int, expected: bool):
+  """Checks `which adb` return code via SyscallWrapper."""
+  sw = mock.Mock()
+  sw.return_code = return_code
+  sw.result_final = ["/usr/bin/adb"] if return_code == 0 else []
+
+  with mock.patch("automate_observation.SyscallWrapper", return_value=sw):
+    assert automate_observation.adb_installed(mock.Mock()) is expected
+
+
+@pytest.mark.parametrize("env_var", ["ANDROID_HOME", "ANDROID_SDK_ROOT"])
+def test_ensure_android_sdk_from_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_var: str
+):
+  """Returns True when ANDROID_HOME or ANDROID_SDK_ROOT is set."""
+  monkeypatch.delenv("ANDROID_HOME", raising=False)
+  monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+  monkeypatch.setenv(env_var, "/custom/android-sdk")
+  project_dir = tmp_path / "Hubble"
+  project_dir.mkdir()
+
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is True
+  )
+  assert not (project_dir / "local.properties").exists()
+
+
+def test_ensure_android_sdk_from_local_properties(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+  """Accepts an existing sdk.dir (including '=') and rejects a stale one."""
+  monkeypatch.delenv("ANDROID_HOME", raising=False)
+  monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+  fake_home = tmp_path / "home"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+
+  sdk_dir = tmp_path / "sdk=v1"
+  sdk_dir.mkdir()
+  project_dir = tmp_path / "Hubble"
+  project_dir.mkdir()
+  local_props = project_dir / "local.properties"
+  original_content = f"sdk.dir={sdk_dir}\n"
+  local_props.write_text(original_content)
+
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is True
+  )
+  assert local_props.read_text() == original_content
+
+  local_props.write_text(f"sdk.dir={tmp_path / 'missing-sdk'}\n")
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is False
+  )
+
+
+@pytest.mark.parametrize(
+    "platform_name,rel_sdk_dir",
+    [
+        ("darwin", "Library/Android/sdk"),
+        ("linux", "Android/Sdk"),
+    ],
+)
+def test_ensure_android_sdk_autodetects_and_rewrites_local_properties(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    platform_name: str,
+    rel_sdk_dir: str,
+):
+  """Auto-detects the platform SDK and preserves unrelated local.properties."""
+  monkeypatch.delenv("ANDROID_HOME", raising=False)
+  monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+  monkeypatch.setattr(sys, "platform", platform_name)
+  fake_home = tmp_path / "home"
+  sdk_dir = fake_home / rel_sdk_dir
+  sdk_dir.mkdir(parents=True)
+  monkeypatch.setenv("HOME", str(fake_home))
+
+  project_dir = tmp_path / "Hubble"
+  project_dir.mkdir()
+  local_props = project_dir / "local.properties"
+
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is True
+  )
+  assert local_props.read_text() == f"sdk.dir={sdk_dir}\n"
+
+  local_props.write_text(
+      "# Keep comment\n"
+      f"sdk.dir={tmp_path / 'stale'}\n"
+      "other.prop=value\n"
+  )
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is True
+  )
+  assert local_props.read_text() == (
+      "# Keep comment\n"
+      "other.prop=value\n"
+      f"sdk.dir={sdk_dir}\n"
+  )
+
+
+@pytest.mark.parametrize("platform_name", ["darwin", "linux", "win32"])
+def test_ensure_android_sdk_not_found(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+):
+  """Returns False when no env var, local.properties, or default SDK exists."""
+  monkeypatch.delenv("ANDROID_HOME", raising=False)
+  monkeypatch.delenv("ANDROID_SDK_ROOT", raising=False)
+  monkeypatch.setattr(sys, "platform", platform_name)
+  fake_home = tmp_path / "home"
+  fake_home.mkdir()
+  monkeypatch.setenv("HOME", str(fake_home))
+  project_dir = tmp_path / "Hubble"
+  project_dir.mkdir()
+
+  assert (
+      automate_observation.ensure_android_sdk(str(project_dir), mock.Mock())
+      is False
+  )
+  assert not (project_dir / "local.properties").exists()
+
+
+def _setup_fake_uraniborg_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[Path, Path]:
+  """Redirects automate_observation.__file__ into an isolated tmp_path tree."""
+  fake_script = tmp_path / "scripts" / "python" / "automate_observation.py"
+  fake_script.parent.mkdir(parents=True)
+  fake_script.write_text("")
+  monkeypatch.setattr(automate_observation, "__file__", str(fake_script))
+  hubble_dir = tmp_path / "AndroidStudioProject" / "Hubble"
+  hubble_dir.mkdir(parents=True)
+  latest_link = tmp_path / "prebuilts" / "APK" / "latest"
+  return hubble_dir, latest_link
+
+
+def test_rebuild_hubble_success_creates_and_replaces_symlink(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+  """Runs gradlew assembleDebug and creates or replaces prebuilts/APK/latest."""
+  hubble_dir, latest_link = _setup_fake_uraniborg_tree(monkeypatch, tmp_path)
+  sw = mock.Mock()
+  sw.error_occured = False
+  sw.result_final = ["BUILD SUCCESSFUL"]
+
+  with mock.patch(
+      "automate_observation.ensure_android_sdk", return_value=True
+  ), mock.patch("automate_observation.SyscallWrapper", return_value=sw):
+    apk_path, error = automate_observation.rebuild_hubble(mock.Mock())
+
+  expected_target = (
+      "../../AndroidStudioProject/Hubble/app/build/outputs/apk/debug/"
+      "app-debug.apk"
+  )
+  assert error is None
+  assert apk_path == str(latest_link)
+  assert os.readlink(latest_link) == expected_target
+  sw.call_returnable_command.assert_called_once_with(
+      [str(hubble_dir / "gradlew"), "assembleDebug"], cwd=str(hubble_dir)
+  )
+
+  # Replacing an existing broken symlink succeeds cleanly.
+  latest_link.unlink()
+  latest_link.symlink_to("nonexistent-target")
+  with mock.patch(
+      "automate_observation.ensure_android_sdk", return_value=True
+  ), mock.patch("automate_observation.SyscallWrapper", return_value=sw):
+    apk_path, error = automate_observation.rebuild_hubble(mock.Mock())
+
+  assert error is None
+  assert apk_path == str(latest_link)
+  assert os.readlink(latest_link) == expected_target
+
+
+def test_rebuild_hubble_gradle_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+  """Returns hubble_build_failed without touching latest when Gradle fails."""
+  _, latest_link = _setup_fake_uraniborg_tree(monkeypatch, tmp_path)
+  sw = mock.Mock()
+  sw.error_occured = True
+  sw.return_code = 1
+  sw.error_message = "compile failed"
+
+  with mock.patch(
+      "automate_observation.ensure_android_sdk", return_value=True
+  ), mock.patch("automate_observation.SyscallWrapper", return_value=sw):
+    apk_path, error = automate_observation.rebuild_hubble(mock.Mock())
+
+  assert apk_path is None
+  assert error == {
+      "reason": automate_observation.REASON_HUBBLE_BUILD_FAILED,
+      "message": "Failed to (re)build Hubble APK: [1] compile failed",
+  }
+  assert not latest_link.exists() and not latest_link.is_symlink()
+
+
+def test_rebuild_hubble_symlink_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+  """Returns hubble_build_failed when removing or creating latest raises."""
+  _, latest_link = _setup_fake_uraniborg_tree(monkeypatch, tmp_path)
+  latest_link.parent.mkdir(parents=True)
+  latest_link.symlink_to("old-target")
+  sw = mock.Mock()
+  sw.error_occured = False
+  sw.result_final = []
+
+  with mock.patch(
+      "automate_observation.ensure_android_sdk", return_value=True
+  ), mock.patch(
+      "automate_observation.SyscallWrapper", return_value=sw
+  ), mock.patch(
+      "automate_observation.os.remove", side_effect=OSError("permission denied")
+  ):
+    apk_path, error = automate_observation.rebuild_hubble(mock.Mock())
+
+  assert apk_path is None
+  assert error["reason"] == automate_observation.REASON_HUBBLE_BUILD_FAILED
+  assert "Failed to remove old symlink" in error["message"]
+
+  with mock.patch(
+      "automate_observation.ensure_android_sdk", return_value=True
+  ), mock.patch(
+      "automate_observation.SyscallWrapper", return_value=sw
+  ), mock.patch(
+      "automate_observation.os.symlink", side_effect=OSError("read-only fs")
+  ):
+    apk_path, error = automate_observation.rebuild_hubble(mock.Mock())
+
+  assert apk_path is None
+  assert error["reason"] == automate_observation.REASON_HUBBLE_BUILD_FAILED
+  assert "Failed to create symlink" in error["message"]
+
+
+def test_run_assigns_rebuilt_hubble_path(monkeypatch: pytest.MonkeyPatch):
+  """Passes the rebuilt APK path into verify_hubble when -H is omitted."""
+  monkeypatch.setattr(sys, "argv", ["automate_observation.py"])
+  args = automate_observation.parse_arguments()
+  assert args.hubble is None
+
+  with mock.patch(
+      "automate_observation.supported_platform", return_value=True
+  ), mock.patch(
+      "automate_observation.rebuild_hubble",
+      return_value=("/tmp/rebuilt.apk", None),
+  ), mock.patch(
+      "automate_observation.verify_hubble", return_value=False
+  ) as verify_mock:
+    automate_observation.run(
+        args, mock.Mock(), automate_observation.EventEmitter()
+    )
+
+  assert args.hubble == "/tmp/rebuilt.apk"
+  verify_mock.assert_called_once()
+
+
+def _build_ab_payload(entries: list[tuple[str, bytes]]) -> bytes:
+  """Builds a 24-byte-prefixed zlib-compressed tar archive for adb backup."""
+  tar_buffer = io.BytesIO()
+  with tarfile.open(fileobj=tar_buffer, mode="w") as tar:
+    for rel_name, payload in entries:
+      info = tarfile.TarInfo(name=rel_name)
+      info.size = len(payload)
+      tar.addfile(info, io.BytesIO(payload))
+  header = b"ANDROID BACKUP\n5\n1\nnone\n"
+  assert len(header) == 24
+  return header + zlib.compress(tar_buffer.getvalue())
+
+
+def test_classify_dir_adb_backup_missing_preinstalled_and_failed_apks(
+    tmp_path: Path,
+):
+  """Covers missing preinstalled_packages.txt and failed_extraction.txt in backup."""
+  fingerprint = "google/lynx/lynx:17/CP2A/1:user/release-keys"
+  build_bytes = json.dumps({
+      "version": "2.2.0",
+      "buildInfo": [{"fingerprint": fingerprint}],
+  }).encode("utf-8")
+  packages_bytes = json.dumps({
+      "version": "2.2.0",
+      "packages": [{
+          "name": "com.example.fail",
+          "installLocation": "/data/app/fail/base.apk",
+      }],
+  }).encode("utf-8")
+  ab_payload = _build_ab_payload([
+      ("apps/com.uraniborg.hubble/ef/results/build.txt", build_bytes),
+      ("apps/com.uraniborg.hubble/ef/results/packages.txt", packages_bytes),
+  ])
+
+  mock_adb = mock.Mock()
+  mock_adb.device_serial_number = "SER123"
+  mock_adb.pull.return_value = False
+  mock_adb.shell.return_value = False
+  mock_adb.backup.side_effect = lambda dst, _pkg: (
+      Path(dst).write_bytes(ab_payload),
+      True,
+  )[1]
+
+  # Case 1: pull_preinstalled_only=True with no preinstalled_packages.txt.
+  staging_1 = tmp_path / "staging_1"
+  staging_1.mkdir()
+  assert (
+      automate_observation.classify_dir_using_build_fingerprint(
+          mock_adb,
+          "/sdcard/hubble/results",
+          str(tmp_path / "out_1"),
+          extract_apks=True,
+          logger=mock.Mock(),
+          pull_preinstalled_only=True,
+          tmp_dir=str(staging_1),
+      )
+      is None
+  )
+
+  # Case 2: failed APK extraction writes failed_extraction.txt on backup path.
+  staging_2 = tmp_path / "staging_2"
+  staging_2.mkdir()
+  out_2 = tmp_path / "out_2"
+  target_dir = automate_observation.classify_dir_using_build_fingerprint(
+      mock_adb,
+      "/sdcard/hubble/results",
+      str(out_2),
+      extract_apks=True,
+      logger=mock.Mock(),
+      pull_preinstalled_only=False,
+      tmp_dir=str(staging_2),
+  )
+  assert target_dir == str(out_2 / fingerprint / "000")
+  failed_file = Path(target_dir) / "apks" / "failed_extraction.txt"
+  assert json.loads(failed_file.read_text()) == {
+      "com.example.fail": "/data/app/fail/base.apk"
+  }
+
+
+def test_set_up_logging_debug_level():
+  """Sets DEBUG log level when -D is provided."""
+  mod_logger = logging.getLogger("automate_observation")
+  orig_handlers = list(mod_logger.handlers)
+  orig_level = mod_logger.level
+  mod_logger.handlers.clear()
+  try:
+    result = automate_observation.set_up_logging(argparse.Namespace(debug=1))
+    assert result.level == logging.DEBUG
+  finally:
+    mod_logger.handlers[:] = orig_handlers
+    mod_logger.setLevel(orig_level)
+
+
+def test_event_emitter_close_ignores_oserror():
+  """Swallows OSError when closing the event stream and clears the handle."""
+  stream = mock.Mock()
+  stream.close.side_effect = OSError("broken pipe")
+  emitter = automate_observation.EventEmitter(stream)
+
+  emitter.close()
+  emitter.close()
+  stream.close.assert_called_once_with()
+  assert not emitter.enabled
+
+
+def test_simple_adb_helper_wrappers():
+  """Covers clear_logcat, remove_previous_installation, and Xiaomi launcher."""
+  mock_adb = mock.Mock()
+  automate_observation.clear_logcat(mock_adb)
+  mock_adb.logcat_clear.assert_called_once_with()
+
+  mock_adb.uninstall.return_value = True
+  assert automate_observation.remove_previous_installation(mock_adb) is True
+  mock_adb.uninstall.assert_called_once_with("com.uraniborg.hubble")
+
+  mock_adb.am_start.return_value = False
+  assert automate_observation.launch_xiaomi_file_explorer(mock_adb) is False
+  mock_adb.am_start.assert_called_once_with(
+      "com.mi.android.globalFileexplorer",
+      "com.android.fileexplorer.FileExplorerTabActivity",
+  )
+
+
+def test_process_device_xiaomi_logs_file_explorer_failure(
+    monkeypatch: pytest.MonkeyPatch,
+):
+  """Logs an error when launching Xiaomi's file explorer returns False."""
+  _set_argv(monkeypatch)
+  args = automate_observation.parse_arguments()
+  logger = mock.Mock()
+
+  with mock.patch("automate_observation.AdbWrapper"), mock.patch(
+      "automate_observation.is_hubble_installed", return_value=False
+  ), mock.patch(
+      "automate_observation.is_xiaomi_phone", return_value=True
+  ), mock.patch("automate_observation.adb_push_hubble"), mock.patch(
+      "automate_observation.launch_xiaomi_file_explorer", return_value=False
+  ), mock.patch(
+      "automate_observation.wait_for_xiaomi_manual_install", return_value=False
+  ):
+    result = automate_observation.process_device(
+        _make_mock_device("SER123"),
+        args,
+        logger,
+        automate_observation.EventEmitter(),
+        automate_observation.RunState(),
+    )
+
+  logger.error.assert_any_call("Failed to launch Xiaomi file explorer")
+  assert result.error["reason"] == automate_observation.REASON_STDIN_CLOSED
 
 
 if __name__ == "__main__":

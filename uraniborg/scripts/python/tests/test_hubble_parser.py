@@ -22,6 +22,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 from unittest import mock
 import pytest
@@ -45,10 +46,37 @@ def parser(logger: logging.Logger) -> HubbleParser:
 
 
 def test_expected_version_constant():
-  # The floor stays at 2.1.0: the 2.2.0 `signingInfo` object is purely additive,
-  # so bumping this would needlessly invalidate every 2.1.0 corpus.
+  # The floor stays at 2.1.0: additive minor changes (such as 2.2.0
+  # `signingInfo` and 2.3.0 `schemaVersion`) must not invalidate 2.1.0+ corpora.
+  assert HubbleParser.EXPECTED_SCHEMA_VERSION == "2.1.0"
   assert HubbleParser.EXPECTED_VERSION == "2.1.0"
   assert HubbleParser.SIGNING_INFO_MIN_VERSION == "2.2.0"
+
+
+def test_get_schema_version():
+  # Prefers explicit schemaVersion when present.
+  assert HubbleParser.get_schema_version(
+      {"version": "2.3.1", "schemaVersion": "2.3.0"}
+  ) == "2.3.0"
+  assert HubbleParser.get_schema_version({"schemaVersion": "2.3.0"}) == "2.3.0"
+
+  # Falls back to version only when the schemaVersion key is absent.
+  assert HubbleParser.get_schema_version({"version": "2.2.0"}) == "2.2.0"
+  assert HubbleParser.get_schema_version({}) is None
+  assert HubbleParser.get_schema_version(["not-a-dict"]) is None
+  assert HubbleParser.get_schema_version(None) is None
+
+  # When schemaVersion is present (even if null, empty, or non-string), return
+  # it verbatim without silently falling back to version.
+  assert HubbleParser.get_schema_version(
+      {"version": "2.2.0", "schemaVersion": None}
+  ) is None
+  assert HubbleParser.get_schema_version(
+      {"version": "2.2.0", "schemaVersion": ""}
+  ) == ""
+  assert HubbleParser.get_schema_version(
+      {"version": "2.2.0", "schemaVersion": 2}
+  ) == 2
 
 
 def test_check_version():
@@ -434,6 +462,136 @@ def test_state_helpers_when_only_preinstalled_parsed_or_unpopulated(
     parser.read_in_json(str(f2))
     assert parser._output_version == "2.2.0"
     mock_warn.assert_called_once()
+
+
+def test_read_in_json_decoupled_schema_version_and_validation(
+    logger: logging.Logger, tmp_path: Path
+):
+  """Verifies read_in_json validates schemaVersion independently of version."""
+  # Tests the updated parser's decoupling (not that shipping Hubble 3.0.0 is
+  # safe for older parsers that only read `version` and reject >= 3.0.0).
+  decoupled = tmp_path / "decoupled.txt"
+  decoupled.write_text(json.dumps({"version": "3.0.0", "schemaVersion": "2.3.0"}))
+  parser = HubbleParser(logger)
+  assert parser.read_in_json(str(decoupled)) is not None
+  assert parser._schema_version == "2.3.0"
+  assert parser._output_version == "3.0.0"
+
+  # Explicit schemaVersion without `version` is accepted.
+  schema_only = tmp_path / "schema_only.txt"
+  schema_only.write_text(json.dumps({"schemaVersion": "2.3.0"}))
+  parser = HubbleParser(logger)
+  assert parser.read_in_json(str(schema_only)) is not None
+  assert parser._schema_version == "2.3.0"
+  assert parser._output_version is None
+
+  # Unsupported schemaVersion is rejected even when `version` is 2.3.0.
+  unsupported = tmp_path / "unsupported.txt"
+  unsupported.write_text(json.dumps({"version": "2.3.0", "schemaVersion": "3.0.0"}))
+  parser = HubbleParser(logger)
+  with mock.patch.object(logger, "error") as mock_error:
+    assert parser.read_in_json(str(unsupported)) is None
+    mock_error.assert_called_once()
+    assert "NOT supported" in mock_error.call_args[0][0]
+
+  # Corrupt or malformed explicit schemaVersion must NOT fall back to `version`.
+  for bad_schema in (None, "", 2, "invalid", "2.0.1"):
+    bad_file = tmp_path / "bad.txt"
+    bad_file.write_text(json.dumps({"version": "2.2.0", "schemaVersion": bad_schema}))
+    parser = HubbleParser(logger)
+    with mock.patch.object(logger, "error") as mock_error:
+      assert parser.read_in_json(str(bad_file)) is None
+      mock_error.assert_called_once()
+
+  # Missing both fields and non-dict JSON roots are rejected cleanly.
+  missing = tmp_path / "missing.txt"
+  missing.write_text(json.dumps({"packages": []}))
+  parser = HubbleParser(logger)
+  with mock.patch.object(logger, "error") as mock_error:
+    assert parser.read_in_json(str(missing)) is None
+    mock_error.assert_called_once()
+
+  non_dict = tmp_path / "non_dict.txt"
+  non_dict.write_text(json.dumps([1, 2, 3]))
+  parser = HubbleParser(logger)
+  with mock.patch.object(logger, "error") as mock_error:
+    assert parser.read_in_json(str(non_dict)) is None
+    mock_error.assert_called_once()
+
+
+def test_read_in_json_mismatch_warnings_and_reset(
+    logger: logging.Logger, tmp_path: Path
+):
+  """Verifies cross-file mismatch warnings for schemaVersion and version, and reset."""
+  f_base = tmp_path / "base.txt"
+  f_diff_hubble = tmp_path / "diff_hubble.txt"
+  f_diff_schema = tmp_path / "diff_schema.txt"
+  f_legacy = tmp_path / "legacy.txt"
+  f_base.write_text(json.dumps({"version": "2.3.0", "schemaVersion": "2.3.0"}))
+  f_diff_hubble.write_text(json.dumps({"version": "2.3.1", "schemaVersion": "2.3.0"}))
+  f_diff_schema.write_text(json.dumps({"version": "2.3.0", "schemaVersion": "2.4.0"}))
+  f_legacy.write_text(json.dumps({"version": "2.2.0"}))
+
+  # Mixed Hubble APK version with the same schemaVersion warns once.
+  p1 = HubbleParser(logger)
+  p1.read_in_json(str(f_base))
+  with mock.patch.object(logger, "warning") as mock_warn:
+    p1.read_in_json(str(f_diff_hubble))
+    mock_warn.assert_called_once()
+    assert "version 2.3.1" in mock_warn.call_args[0][2]
+
+  # Mixed schemaVersion with the same Hubble APK version warns once.
+  p2 = HubbleParser(logger)
+  p2.read_in_json(str(f_base))
+  with mock.patch.object(logger, "warning") as mock_warn:
+    p2.read_in_json(str(f_diff_schema))
+    mock_warn.assert_called_once()
+    assert "schemaVersion 2.4.0" in mock_warn.call_args[0][2]
+
+  # Mixed legacy file followed by new file warns once mentioning both fields.
+  p3 = HubbleParser(logger)
+  p3.read_in_json(str(f_legacy))
+  with mock.patch.object(logger, "warning") as mock_warn:
+    p3.read_in_json(str(f_base))
+    mock_warn.assert_called_once()
+    detail = mock_warn.call_args[0][2]
+    assert "schemaVersion 2.3.0" in detail
+    assert "version 2.3.0" in detail
+
+  # parse_hubble_output resets both anchored versions before reading.
+  empty_dir = tmp_path / "empty"
+  empty_dir.mkdir()
+  assert p1.parse_hubble_output(str(empty_dir)) is False
+  assert p1._schema_version is None
+  assert p1._output_version is None
+
+
+def test_hubble_version_constants_stay_in_sync():
+  """Prevents drift between build.gradle versionName and MainActivity.VERSION.
+
+  Deliberately does NOT require equality with uraniborg/VERSION or between
+  MainActivity.VERSION and MainActivity.SCHEMA_VERSION, which may diverge.
+  """
+  uraniborg_dir = Path(__file__).resolve().parents[3]
+  gradle_text = (
+      uraniborg_dir / "AndroidStudioProject/Hubble/app/build.gradle"
+  ).read_text()
+  main_text = (
+      uraniborg_dir
+      / "AndroidStudioProject/Hubble/app/src/main/java/com/uraniborg/hubble/MainActivity.java"
+  ).read_text()
+
+  gradle_match = re.search(r'\bversionName\s+"([^"]+)"', gradle_text)
+  version_match = re.search(r'\bstatic final String VERSION\s*=\s*"([^"]+)"', main_text)
+  schema_match = re.search(
+      r'\bstatic final String SCHEMA_VERSION\s*=\s*"([^"]+)"', main_text
+  )
+  assert gradle_match is not None
+  assert version_match is not None
+  assert schema_match is not None
+
+  assert version_match.group(1) == gradle_match.group(1)
+  assert HubbleParser.check_version(schema_match.group(1)) is True
 
 
 def test_signing_lineage_vs_cosigning_classification_and_helpers(
@@ -894,6 +1052,231 @@ def test_platform_matching_falls_back_for_legacy_2_1_0_packages(
   assert parser.get_shared_uid_packages() == {
       "android.uid.system": ["android", "com.android.systemui"],
   }
+
+
+def test_check_version_rejects_single_component():
+  """Rejects version strings with fewer than major.minor components."""
+  assert HubbleParser.check_version("2") is False
+
+
+def test_get_active_signers_edge_cases():
+  """Covers non-dict input, lineage fallback, co-signed guard, and bad certIds."""
+  assert HubbleParser.get_active_signers(None) == []
+  assert HubbleParser.get_active_signers("not-a-dict") == []
+
+  # Empty apkContentsSigners recovers the active signer from lineage tail when
+  # hasMultipleSigners is False, and returns [] when hasMultipleSigners is True.
+  assert HubbleParser.get_active_signers({
+      "signingInfo": {
+          "apkContentsSigners": [],
+          "hasMultipleSigners": False,
+          "signingCertificateLineage": ["old_cert", "current_cert"],
+      }
+  }) == ["current_cert"]
+  assert HubbleParser.get_active_signers({
+      "signingInfo": {
+          "apkContentsSigners": [],
+          "hasMultipleSigners": True,
+          "signingCertificateLineage": ["old_cert", "current_cert"],
+      }
+  }) == []
+  assert HubbleParser.get_active_signers({
+      "signingInfo": {
+          "apkContentsSigners": [],
+          "hasMultipleSigners": False,
+          "signingCertificateLineage": "not-a-list",
+      }
+  }) == []
+
+  # Legacy package without signingInfo ignores non-list certIds.
+  assert HubbleParser.get_active_signers({"certIds": "not-a-list"}) == []
+
+
+def test_signing_and_platform_defensive_guards(
+    parser: HubbleParser,
+    logger: logging.Logger,
+    caplog: pytest.LogCaptureFixture,
+):
+  """Covers non-dict inputs, non-list fields, and empty signingInfo warnings."""
+  assert HubbleParser.get_signing_lineage({
+      "signingInfo": {
+          "hasMultipleSigners": False,
+          "signingCertificateLineage": "not-a-list",
+      }
+  }) == []
+  assert HubbleParser.classify_package_signing(None) == (
+      HubbleParser.SIGNING_MODE_UNKNOWN
+  )
+  assert HubbleParser.classify_package_signing({
+      "signingInfo": {
+          "apkContentsSigners": "not-a-list",
+          "hasMultipleSigners": False,
+          "hasPastSigningCertificates": False,
+          "signingCertificateLineage": ["only_cert"],
+      }
+  }) == HubbleParser.SIGNING_MODE_SINGLE_SIGNER
+
+  with caplog.at_level(logging.WARNING):
+    mode = HubbleParser.classify_package_signing(
+        {
+            "name": "com.example.empty",
+            "signingInfo": {
+                "apkContentsSigners": [],
+                "signingCertificateLineage": [],
+            },
+        },
+        logger=logger,
+    )
+  assert mode == HubbleParser.SIGNING_MODE_UNKNOWN
+  assert any("empty signingInfo certificates" in r.message for r in caplog.records)
+
+  assert HubbleParser.get_package_certificate_set(None) == set()
+  assert HubbleParser.get_package_certificate_set("bad") == set()
+  assert parser.is_platform_signed(None) is False
+
+
+def test_parse_hubble_json(parser: HubbleParser):
+  """Validates required fields and optional preinstalled_packages."""
+  # TODO(follow-up): parse_hubble_json() does not call check_version() or reset
+  # cached fields (_output_version, _schema_version, _platform_signature,
+  # _platform_signatures, and _shared_uid_packages) when reusing a parser.
+  assert parser.parse_hubble_json(None, {"a": 1}, {"oem": "X"}) is False
+  assert parser.parse_hubble_json([{"name": "p"}], None, {"oem": "X"}) is False
+  assert parser.parse_hubble_json([{"name": "p"}], {"a": 1}, None) is False
+
+  pkgs = [{"name": "com.example"}]
+  build = {"apiLevel": 35}
+  hw = {"oem": "Google"}
+  pre = [{"name": "com.example", "isPreinstalled": True}]
+  assert parser.parse_hubble_json(pkgs, build, hw) is True
+  assert parser.packages == pkgs
+  assert parser.build == build
+  assert parser.hardware == hw
+
+  assert parser.parse_hubble_json(pkgs, build, hw, preinstalled_packages=pre)
+  assert parser.preinstalled_packages == pre
+
+
+@pytest.mark.parametrize(
+    "bad_filename", list(HubbleParser.CORE_FILES_DICT.values())
+)
+def test_parse_hubble_output_fails_on_invalid_core_file(
+    parser: HubbleParser, tmp_path: Path, bad_filename: str
+):
+  """Returns False when any single core file fails read_in_json()."""
+  # TODO(follow-up): read_in_json() does not catch json.JSONDecodeError,
+  # parse_json() indexes item[item_type] without .get(), and the parse_* helpers
+  # treat a valid empty list [] as a parse failure.
+  valid_files = {
+      "packages.txt": {
+          "version": "2.2.0",
+          "packages": [{"name": "com.example", "hasCode": True}],
+      },
+      "preinstalled_packages.txt": {
+          "version": "2.2.0",
+          "preinstalledPackages": [{"name": "com.example"}],
+      },
+      "certificates.txt": {"version": "2.2.0", "certs": [{"hash": "c1"}]},
+      "device_properties.txt": {
+          "version": "2.2.0",
+          "b64EncodedDeviceProps": [
+              {"encodedDevProps": base64.b64encode(b"k=v").decode()}
+          ],
+      },
+      "build.txt": {"version": "2.2.0", "buildInfo": [{"apiLevel": 35}]},
+      "hardware.txt": {"version": "2.2.0", "hwInfo": [{"oem": "Google"}]},
+  }
+  for filename, content in valid_files.items():
+    payload = {"version": "1.0.0"} if filename == bad_filename else content
+    (tmp_path / filename).write_text(json.dumps(payload))
+
+  assert parser.parse_hubble_output(str(tmp_path)) is False
+
+
+def test_get_all_and_preinstalled_packages_fallback(parser: HubbleParser):
+  """Covers get_all_packages() and preinstalled fallback to packages."""
+  parser.packages = [
+      {"name": "com.pre.code", "hasCode": True, "isPreinstalled": True},
+      {"name": "com.pre.nocode", "hasCode": False, "isPreinstalled": True},
+      {"name": "com.user", "hasCode": True, "isPreinstalled": False},
+  ]
+  parser.preinstalled_packages = []
+
+  assert parser.get_all_packages(False) == [
+      "com.pre.code",
+      "com.pre.nocode",
+      "com.user",
+  ]
+  assert parser.get_all_packages(True) == ["com.pre.code", "com.user"]
+  assert parser.get_preinstalled_packages() == [
+      "com.pre.code",
+      "com.pre.nocode",
+  ]
+  assert parser.get_preinstalled_packages(get_codes_only=True) == [
+      "com.pre.code"
+  ]
+
+
+def test_print_helpers(parser: HubbleParser, capsys: pytest.CaptureFixture):
+  """Covers the five print_* formatting helpers."""
+  parser.packages = [
+      {"name": "com.factory.apk", "hasCode": True, "isPreinstalled": True},
+      {"name": "com.factory.nocode", "hasCode": False, "isPreinstalled": True},
+      {
+          "name": "com.factory.apex",
+          "hasCode": True,
+          "isPreinstalled": True,
+          "isApex": True,
+          "installLocation": "/system/apex/com.factory.apex",
+      },
+      {
+          "name": "com.updated.sys",
+          "hasCode": True,
+          "isPreinstalled": True,
+          "isUpdatedSystemApp": True,
+      },
+      {"name": "com.user.app", "hasCode": True, "isPreinstalled": False},
+  ]
+  parser.preinstalled_packages = []
+
+  parser.print_all_packages(True)
+  out = capsys.readouterr().out
+  assert "com.factory.apk" in out
+  assert "com.factory.nocode" not in out
+
+  parser.print_nocode_packages()
+  assert capsys.readouterr().out.strip() == '"com.factory.nocode",'
+
+  parser.print_preinstalled_packages(print_codes_only=True)
+  out = capsys.readouterr().out
+  assert "com.factory.apk" in out
+  assert "com.factory.nocode" not in out
+  assert "com.user.app" not in out
+
+  parser.preinstalled_packages = [
+      {"name": "com.from.prelist", "hasCode": True},
+      "skip-non-dict",
+  ]
+  parser.print_preinstalled_packages()
+  assert capsys.readouterr().out.strip() == '"com.from.prelist",'
+
+  parser.print_factory_preinstalled_packages(
+      print_codes_only=True, include_apex=False
+  )
+  out = capsys.readouterr().out
+  assert "com.factory.apk" in out
+  assert "com.factory.apex" not in out
+  assert "com.factory.nocode" not in out
+
+  parser.print_factory_preinstalled_packages(
+      print_codes_only=False, include_apex=True
+  )
+  out = capsys.readouterr().out
+  assert "com.factory.apex" in out
+  assert "com.factory.nocode" in out
+
+  parser.print_updated_system_apps(print_codes_only=True)
+  assert capsys.readouterr().out.strip() == '"com.updated.sys",'
 
 
 if __name__ == "__main__":
