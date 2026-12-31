@@ -15,7 +15,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { Download, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useActiveObservation } from '@/analyze/lib/store';

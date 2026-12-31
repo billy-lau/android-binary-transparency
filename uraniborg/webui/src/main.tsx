@@ -20,7 +20,7 @@ import { createRoot } from 'react-dom/client';
 // sub-path by any static file server, with no server-side rewrite rules.
 // It still has to be served over HTTP: browsers refuse to load the module
 // bundle from file://.
-import { HashRouter } from 'react-router-dom';
+import { HashRouter } from 'react-router';
 import { App } from './App';
 import { useApp } from '@/analyze/lib/store';
 import type { InputFile } from '@/analyze/lib/parse';

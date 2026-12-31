@@ -17,7 +17,7 @@
 /** App chrome: sidebar navigation, observation switcher, global shortcuts. */
 
 import { useEffect } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router';
 import {
   AlertTriangle,
   Boxes,
@@ -109,7 +109,7 @@ export function Layout() {
         >
           <Search size={13} />
           <span className="flex-1 text-left">Search everything</span>
-          <kbd className="rounded border border-line px-1 text-[10px]">⌘K</kbd>
+          <kbd className="rounded-sm border border-line px-1 text-[10px]">⌘K</kbd>
         </button>
 
         <nav className="flex-1 overflow-y-auto px-2 pb-2">

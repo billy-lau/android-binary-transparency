@@ -19,7 +19,7 @@
  * only the form and the run.
  */
 
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router';
 import { FolderOpen, Telescope } from 'lucide-react';
 import { analyzePath } from '@/analyze/paths';
 

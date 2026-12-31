@@ -28,7 +28,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, ShieldAlert, XCircle } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { INSTALL_STATE_LABEL, type PackageView } from '@/analyze/lib/model';
@@ -191,7 +191,7 @@ export function CertificateDetailPage() {
           <span className="flex items-center gap-2">
             <span
               aria-hidden
-              className="h-3 w-3 rounded-sm"
+              className="h-3 w-3 rounded-xs"
               style={{ background: hashColor(cert.hash) }}
             />
             <span className="mono break-all">{cert.hash}</span>
@@ -402,7 +402,7 @@ export function CertificateDetailPage() {
                 <div className="px-4 py-3">
                   {cert.encodedCert ? (
                     <>
-                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-bg px-2 py-1.5 mono text-[10px] leading-relaxed text-ink-faint">
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-sm border border-line bg-bg px-2 py-1.5 mono text-[10px] leading-relaxed text-ink-faint">
                         {cert.encodedCert}
                       </pre>
                       <div className="mt-2">

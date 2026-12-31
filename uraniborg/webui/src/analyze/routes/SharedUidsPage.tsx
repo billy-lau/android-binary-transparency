@@ -15,7 +15,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { Badge, Card, EmptyState, PageHeader, SearchInput, Toggle } from '@/shared/components/ui';
 import { CertChip } from '@/analyze/components/hubble';
@@ -34,7 +34,7 @@ function GroupCard({ group, platformCertHash }: { group: SharedUidGroup; platfor
           <button
             type="button"
             aria-expanded={expanded}
-            className="flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded text-left hover:text-ink"
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded-sm text-left hover:text-ink"
             onClick={() => setExpanded(!expanded)}
           >
              <span className="mono font-semibold text-sm">{group.sharedUserId}</span>

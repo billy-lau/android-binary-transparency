@@ -15,7 +15,7 @@
  */
 
 import { useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router';
 import { Download } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { DataTable, type Column } from '@/shared/components/DataTable';

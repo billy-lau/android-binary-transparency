@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { LandingPage } from '@/LandingPage';
 import { Layout } from '@/analyze/components/Layout';
 import { useApp } from '@/analyze/lib/store';

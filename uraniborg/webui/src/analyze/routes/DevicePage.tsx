@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { DataTable, type Column } from '@/shared/components/DataTable';
 import { Card, CopyButton, EmptyState, KeyValue, PageHeader, SearchInput } from '@/shared/components/ui';
@@ -116,7 +116,7 @@ export function DevicePage() {
                   <div className="text-xs text-ink-faint mb-2">Ingested Files:</div>
                   <div className="flex flex-wrap gap-2 text-xs">
                      {obs.fileNames.map(f => (
-                         <span key={f} className="px-2 py-1 rounded bg-bg-raised text-ink-muted mono border border-line">{f}</span>
+                         <span key={f} className="px-2 py-1 rounded-sm bg-bg-raised text-ink-muted mono border border-line">{f}</span>
                      ))}
                   </div>
                </div>

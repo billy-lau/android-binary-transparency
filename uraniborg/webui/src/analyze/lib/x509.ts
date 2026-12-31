@@ -26,6 +26,8 @@
  *     it locally with WebCrypto and show the result.
  */
 
+// Required before importing @peculiar/x509 (tsyringe metadata polyfill).
+import 'reflect-metadata';
 import { X509Certificate, type Name } from '@peculiar/x509';
 import { base64ToBytes, bytesToHex } from './parse';
 

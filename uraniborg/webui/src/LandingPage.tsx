@@ -22,7 +22,7 @@
  */
 
 import { useEffect, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight, FolderOpen, Smartphone, Telescope } from 'lucide-react';
 import clsx from 'clsx';
 import { useApp } from '@/analyze/lib/store';

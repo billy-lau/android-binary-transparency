@@ -18,7 +18,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   ExternalLink,

@@ -24,7 +24,7 @@
  */
 
 import { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Download, Info } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import {

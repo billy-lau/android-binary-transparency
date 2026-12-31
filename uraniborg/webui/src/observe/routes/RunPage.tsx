@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { Loader2, Play, RefreshCw, Square, WifiOff } from 'lucide-react';
 import { Badge, BrokenRobot, Card, CopyButton, PageHeader } from '@/shared/components/ui';
 import { ApiError, api, followRun, getToken } from '@/observe/lib/api';

@@ -37,10 +37,10 @@ app that turns them into a navigable view of the device: packages, their signing
 certificates, pregranted permissions, exported components, binary-transparency
 coverage, and build-to-build comparison against a GSI/AOSP baseline.
 
-It needs **Node.js 20 or newer** (which ships `npm`) to build and serve:
+It needs **Node.js 22.22 or newer** (an LTS release recommended; ships `npm`) to build and serve:
 
 ```bash
-node --version   # v20 or newer
+node --version   # v22.22.0 or newer
 cd uraniborg/webui
 npm install
 npm run dev

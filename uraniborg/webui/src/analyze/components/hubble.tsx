@@ -20,7 +20,7 @@
  */
 
 import clsx from 'clsx';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { hashColor, shortHash } from '@/shared/lib/format';
 import { Badge, type BadgeTone } from '@/shared/components/ui';
 import {
@@ -198,7 +198,7 @@ export function CertChip({
       to={analyzePath(`/certificates/${hash}`)}
       title={title}
       className={clsx(
-        'inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors',
+        'inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-0.5 font-mono text-[11px] transition-colors',
         retired
           ? 'border-dashed border-line bg-transparent text-ink-faint hover:border-accent/40 hover:text-ink-muted'
           : isPlatform
@@ -208,7 +208,7 @@ export function CertChip({
     >
       <span
         aria-hidden
-        className={clsx('h-2 w-2 shrink-0 rounded-sm', retired && 'opacity-40')}
+        className={clsx('h-2 w-2 shrink-0 rounded-xs', retired && 'opacity-40')}
         style={{ background: hashColor(hash) }}
       />
       {ordinal !== undefined && <span className="text-ink-faint">#{ordinal}</span>}

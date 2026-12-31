@@ -22,7 +22,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { ArrowRight, Download, GitCompare, Info } from 'lucide-react';
 import { useApp } from '@/analyze/lib/store';
 import { computeBaselineDelta, diffObservations, type PackageDiff } from '@/analyze/lib/diff';
@@ -420,7 +420,7 @@ export function ComparePage() {
                               <Link
                                 key={name}
                                 to={analyzePath(`/packages/${encodeURIComponent(name)}`)}
-                                className="mono rounded border border-line px-1.5 py-0.5 text-[11px] text-ink-muted hover:border-accent hover:text-accent"
+                                className="mono rounded-sm border border-line px-1.5 py-0.5 text-[11px] text-ink-muted hover:border-accent hover:text-accent"
                               >
                                 {name}
                               </Link>

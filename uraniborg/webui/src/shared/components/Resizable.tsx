@@ -110,7 +110,7 @@ export function PanelResizer({
       tabIndex={0}
       title="Drag to resize · double-click or Enter to reset · arrow keys to nudge"
       className={clsx(
-        'group relative w-1.5 shrink-0 cursor-col-resize focus:outline-none',
+        'group relative w-1.5 shrink-0 cursor-col-resize focus:outline-hidden',
         active ? 'bg-accent/60' : 'bg-transparent hover:bg-accent/40 focus:bg-accent/40',
         className,
       )}

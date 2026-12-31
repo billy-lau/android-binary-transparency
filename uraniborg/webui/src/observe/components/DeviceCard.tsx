@@ -17,7 +17,7 @@
 /** One device in a run: status, steps, prompts, and the way into Analyze. */
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { Badge, Card, CopyButton } from '@/shared/components/ui';
 import { useApp } from '@/analyze/lib/store';

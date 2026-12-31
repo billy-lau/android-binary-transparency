@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Boxes, KeyRound, Package, ShieldCheck, FileDigit } from 'lucide-react';
 import clsx from 'clsx';
 import { useActiveObservation, useApp } from '@/analyze/lib/store';
@@ -199,7 +199,7 @@ export function CommandPalette() {
       >
         <input
           ref={inputRef}
-          className="w-full border-b border-line bg-transparent px-4 py-3 text-sm outline-none placeholder:text-ink-faint"
+          className="w-full border-b border-line bg-transparent px-4 py-3 text-sm outline-hidden placeholder:text-ink-faint"
           placeholder="Search packages, signers, permissions, components, or paste a SHA-256…"
           value={query}
           spellCheck={false}

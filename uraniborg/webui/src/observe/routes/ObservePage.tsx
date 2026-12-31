@@ -22,7 +22,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { AlertTriangle, CheckCircle2, Loader2, Play, Plus, RefreshCw, RotateCcw, Terminal } from 'lucide-react';
 import clsx from 'clsx';
 import { Card, CopyButton, PageHeader } from '@/shared/components/ui';

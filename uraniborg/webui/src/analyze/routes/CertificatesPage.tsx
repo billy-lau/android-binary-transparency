@@ -28,7 +28,7 @@
  */
 
 import { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Download } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import type { CertificateView } from '@/analyze/lib/model';
@@ -123,7 +123,7 @@ export function CertificatesPage() {
           <div className="flex min-w-0 items-center gap-2">
             <span
               aria-hidden
-              className="h-2.5 w-2.5 shrink-0 rounded-sm"
+              className="h-2.5 w-2.5 shrink-0 rounded-xs"
               style={{ background: hashColor(c.hash) }}
             />
             <span className="min-w-0 truncate mono text-[12px]" title={c.hash}>

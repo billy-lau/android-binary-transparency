@@ -17,7 +17,7 @@
 /** Overview dashboard: device identity, composition, and triage entry points. */
 
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ArrowRight } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { INSTALL_STATE_LABEL, type InstallState } from '@/analyze/lib/model';

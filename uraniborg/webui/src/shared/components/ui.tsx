@@ -23,7 +23,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, Copy, Info } from 'lucide-react';
 import clsx from 'clsx';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { copyText, shortHash } from '@/shared/lib/format';
 
 export function PageHeader({
@@ -134,7 +134,7 @@ export function Badge({
     <span
       title={title}
       className={clsx(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium',
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
         BADGE_TONES[tone],
         className,
       )}
@@ -291,7 +291,7 @@ export function Meter({
           .filter((s) => s.value > 0)
           .map((s) => (
             <li key={s.label} className="flex items-center gap-1.5 text-ink-muted">
-              <span className="h-2 w-2 rounded-sm" style={{ background: s.color }} />
+              <span className="h-2 w-2 rounded-xs" style={{ background: s.color }} />
               {s.label}
               <span className="tabular-nums text-ink-faint">{s.value.toLocaleString()}</span>
             </li>
@@ -351,7 +351,7 @@ export function Toggle({
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-3.5 w-3.5 rounded border-line bg-bg-raised accent-accent"
+        className="h-3.5 w-3.5 rounded-sm border-line bg-bg-raised accent-accent"
       />
       {label}
     </label>

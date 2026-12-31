@@ -13,12 +13,12 @@ installed, skip to [step 3](#step-3--get-the-code).
 
 | What | Version | Needed for | Check with |
 | :--- | :--- | :--- | :--- |
-| **Node.js** | 20 or newer (an LTS release recommended) | required — builds and serves the app | `node --version` |
+| **Node.js** | 22.22 or newer (an LTS release recommended) | required — builds and serves the app | `node --version` |
 | **npm** | 9 or newer (ships with Node) | required — installs dependencies | `npm --version` |
-| **A modern browser** | Chrome/Edge 100+, Firefox 100+, Safari 16+ | required — the app uses WebCrypto and the File/Directory APIs | — |
+| **A modern browser** | Chrome/Edge 111+, Firefox 128+, Safari 16.4+ | required — the app uses Tailwind CSS v4, WebCrypto, and the File/Directory APIs | — |
 | **Network access to `registry.npmjs.org`** | — | required **once**, for `npm install` | `npm ping` |
 | **Python 3.8+ and `openssl`** | — | optional — generating synthetic sample data | `python3 --version`, `openssl version` |
-| **Google Chrome + Node 22.12+** | — | optional — the end-to-end smoke test | `google-chrome --version` |
+| **Google Chrome** | — | optional — the end-to-end smoke test | `google-chrome --version` |
 
 > [!NOTE]
 > Nothing is installed system-wide by this project. Everything lands in
@@ -57,7 +57,7 @@ sudo apt-get install -y nodejs npm
 
 > [!WARNING]
 > Distro packages are often several major versions behind. If
-> `node --version` reports anything below `v20`, use nvm (above) or
+> `node --version` reports anything below `v22.22.0`, use nvm (above) or
 > [NodeSource](https://github.com/nodesource/distributions) instead — the build
 > will fail on older runtimes.
 
@@ -81,7 +81,7 @@ Under WSL, follow the Linux instructions inside the WSL shell instead.
 Open a **new** terminal (so the updated `PATH` is picked up) and run:
 
 ```bash
-node --version    # expect v20.0.0 or newer
+node --version    # expect v22.22.0 or newer
 npm --version     # expect 9.x or newer
 ```
 
@@ -260,7 +260,7 @@ CHROME_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
 | Symptom | Cause and fix |
 | :--- | :--- |
 | `npm: command not found` | Node is not installed or not on `PATH`. Open a new terminal; re-check step 1. |
-| `npm warn EBADENGINE ... required: { node: '>=20.0.0' }` | Node is too old. Install 20 LTS or newer with nvm. |
+| `npm warn EBADENGINE ... required: { node: '>=22.22.0' }` | Node is too old. Install an LTS release (22.22+, 24, or 26) with nvm. |
 | `TypeError: crypto.hash is not a function` during build | Same cause: an unsupported Node version. |
 | `EACCES: permission denied` during `npm install` | Do **not** re-run with `sudo`. Use nvm so Node lives in your home directory. |
 | `ETIMEDOUT` / `ECONNREFUSED` during `npm install` | No route to `registry.npmjs.org`; set the proxy config from step 4. |

@@ -23,7 +23,7 @@
  */
 
 import { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Download, X } from 'lucide-react';
 import { useActiveObservation } from '@/analyze/lib/store';
 import { INSTALL_STATE_LABEL, type InstallState, type PackageView } from '@/analyze/lib/model';
@@ -476,7 +476,7 @@ export function PackagesPage() {
             {activeChips.map(([key, label, value]) => (
               <button
                 key={key}
-                className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] text-accent"
+                className="inline-flex items-center gap-1 rounded-sm border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] text-accent"
                 onClick={() => setParam(key, null)}
                 title="Remove filter"
               >

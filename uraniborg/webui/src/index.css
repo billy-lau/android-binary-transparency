@@ -14,13 +14,36 @@
  * limitations under the License.
  */
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@theme {
+  --color-bg: #0b0f14;
+  --color-bg-soft: #111820;
+  --color-bg-raised: #161f2a;
+  --color-bg-hover: #1c2733;
+  --color-line: #233041;
+  --color-ink: #e6edf3;
+  --color-ink-muted: #8b9cb0;
+  --color-ink-faint: #5d6e80;
+  --color-accent: #4da3ff;
+  --color-accent-soft: #1d3a5c;
+  --color-sev-astronomical: #ff4d6d;
+  --color-sev-critical: #ff7849;
+  --color-sev-high: #ffb020;
+  --color-sev-medium: #4da3ff;
+  --color-sev-low: #6b7f94;
+  --color-sev-ok: #3fb950;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 
 @layer base {
   :root {
     color-scheme: dark;
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
   }
 
   html,
@@ -63,7 +86,7 @@
   }
 
   :focus-visible {
-    @apply outline-none ring-2 ring-accent/70 ring-offset-1 ring-offset-bg;
+    @apply outline-hidden ring-2 ring-accent/70 ring-offset-1 ring-offset-bg;
   }
 }
 

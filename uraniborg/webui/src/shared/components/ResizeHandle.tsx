@@ -86,7 +86,7 @@ export function ResizeHandle({
         else return;
         e.preventDefault();
       }}
-      className="group absolute right-0 top-0 z-10 flex h-full w-3 cursor-col-resize items-center justify-end focus:outline-none"
+      className="group absolute right-0 top-0 z-10 flex h-full w-3 cursor-col-resize items-center justify-end focus:outline-hidden"
     >
       <span
         className={clsx(

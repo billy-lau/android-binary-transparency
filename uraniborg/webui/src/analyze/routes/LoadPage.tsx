@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { FolderOpen, FileUp, ShieldCheck, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { useApp } from '@/analyze/lib/store';

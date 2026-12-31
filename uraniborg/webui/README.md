@@ -21,15 +21,15 @@ A local web UI for Hubble observations, with two modes:
 
 | What | Version | Needed for |
 | :--- | :--- | :--- |
-| **Node.js** (ships `npm`) | 20 or newer | required — builds and serves the app |
-| A modern browser | Chrome/Edge 100+, Firefox 100+, Safari 16+ | required — WebCrypto and File/Directory APIs |
+| **Node.js** (ships `npm`) | 22.22 or newer | required — builds and serves the app |
+| A modern browser | Chrome/Edge 111+, Firefox 128+, Safari 16.4+ | required — Tailwind CSS v4, WebCrypto, and File/Directory APIs |
 | Network access to `registry.npmjs.org` | — | required **once**, for `npm install` |
 | Python | 3.9 or newer | Observe — runs the helper and `automate_observation.py` |
 | `adb` on `PATH`, and a device with USB debugging authorized | — | Observe |
 | The Android SDK, **or** a prebuilt Hubble APK | — | Observe — to build Hubble, or to skip building it |
 | Go | 1.25 or newer | optional — builds the inclusion proof verifier |
 | Python 3.8+ and `openssl` | — | optional — sample data generator |
-| Google Chrome and Node 22.12+ | — | optional — end-to-end smoke test |
+| Google Chrome | — | optional — end-to-end smoke test |
 
 Observe runs on Linux and macOS, like `automate_observation.py` itself.
 
@@ -43,7 +43,7 @@ including per-platform Node installation and a troubleshooting table.
 ### Observe a device
 
 ```bash
-node --version       # v20 or newer — see the setup guide if this fails
+node --version       # v22.22.0 or newer — see the setup guide if this fails
 cd uraniborg/webui
 npm install          # the only step that needs network access
 npm run build        # the helper serves the built UI from dist/
@@ -468,7 +468,7 @@ npm run test                 # vitest: parsing, classification, indexing, diffin
 npm run build
 
 # End-to-end smoke test: walks every route in headless Chrome against the
-# sample data and writes screenshots. Needs Google Chrome and Node 22.12+.
+# sample data and writes screenshots. Needs Google Chrome.
 # The browser is found automatically on Linux and macOS; set CHROME_PATH to
 # point at it anywhere else, or to use a Chromium build.
 python3 scripts/generate_sample_data.py
@@ -504,7 +504,7 @@ Troubleshooting for all of the above lives in the
 
 ### Stack
 
-React 18 + TypeScript + Vite, Tailwind CSS, React Router (hash mode), Zustand
+React 19 + TypeScript + Vite, Tailwind CSS, React Router (hash mode), Zustand
 for state, TanStack Virtual for large tables, `@peculiar/x509` for certificate
 decoding, and `lucide-react` for icons. No telemetry. The optional helper
 (`server/`) is Python 3.9+ standard library only.
